@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/actions/workflow/status/tomdewildt/opencode-sidebar-context/cd.yml?label=release)](https://github.com/tomdewildt/opencode-sidebar-context/actions/workflows/cd.yml)
 [![License](https://img.shields.io/github/license/tomdewildt/opencode-sidebar-context)](https://github.com/tomdewildt/opencode-sidebar-context/blob/master/LICENSE)
 
-Plugin for [OpenCode](https://opencode.ai/) that shows the context usage, cache hit rate and cost of the current session in the sidebar.
+Plugin for [OpenCode](https://opencode.ai/) v2 that shows the context usage, cache hit rate and cost of the current session in the sidebar.
 
 # How To Run
 

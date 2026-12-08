@@ -1,97 +1,140 @@
 import { describe, expect, it } from "bun:test";
-import {
-  cacheHitRate,
-  contextUsage,
-  latestReply,
-  type Message,
-  type Model,
-  type Reply,
-  type Tokens,
-} from "../src/metrics.ts";
 
-const MODEL = { id: "claude-opus-5-5", providerID: "anthropic" };
+import { findLatestReply, getCacheHitRate, getContextUsage } from "../src/metrics.ts";
+import type { Message, Model } from "../src/metrics.ts";
+import { buildFakeReply, buildFakeTokens, buildFakeUserMessage, FAKE_MODEL } from "./fixtures/metrics.ts";
 
-function tokens(overrides: Partial<Omit<Tokens, "cache">> & { read?: number; write?: number } = {}): Tokens {
-  const { read = 0, write = 0, ...rest } = overrides;
-  return { input: 0, output: 0, reasoning: 0, ...rest, cache: { read, write } };
-}
+const MODELS: Array<Model> = [{ ...FAKE_MODEL, limit: { context: 200_000 } }];
 
-function reply(id: string, created: number, usage: Tokens): Reply {
-  return { id, type: "assistant", time: { created }, model: MODEL, tokens: usage };
-}
-
-function user(id: string, created: number): Message {
-  return { id, type: "user", time: { created } };
-}
-
-describe("latestReply", () => {
+describe("findLatestReply", () => {
   it("returns the last reply when it has tokens", () => {
-    const messages = [user("u1", 0), reply("a1", 1, tokens()), user("u2", 3), reply("a2", 4, tokens())];
-    expect(latestReply(messages)?.id).toBe("a2");
-  });
-
-  it("skips replies when they have no tokens", () => {
-    const pending: Message = { id: "a2", type: "assistant", time: { created: 4 }, model: MODEL };
-    expect(latestReply([reply("a1", 1, tokens()), pending])?.id).toBe("a1");
-  });
-
-  it("ignores replies when they are before the last completed compaction", () => {
-    const messages: Message[] = [
-      reply("a1", 1, tokens()),
-      { id: "c1", type: "compaction", status: "completed", time: { created: 3 } },
+    // Arrange
+    const messages = [
+      buildFakeUserMessage("u1"),
+      buildFakeReply("a1"),
+      buildFakeUserMessage("u2"),
+      buildFakeReply("a2"),
     ];
-    expect(latestReply(messages)).toBeUndefined();
+
+    // Act
+    const reply = findLatestReply(messages);
+
+    // Assert
+    expect(reply?.id).toBe("a2");
   });
 
-  it("ignores a compaction when it has not completed", () => {
-    const messages: Message[] = [
-      reply("a1", 1, tokens()),
-      { id: "c1", type: "compaction", status: "running", time: { created: 3 } },
+  it("skips replies that have no tokens yet", () => {
+    // Arrange
+    const pending: Message = { id: "a2", type: "assistant", time: { created: 0 }, model: FAKE_MODEL };
+
+    // Act
+    const reply = findLatestReply([buildFakeReply("a1"), pending]);
+
+    // Assert
+    expect(reply?.id).toBe("a1");
+  });
+
+  it.each([
+    ["ignores replies before a completed compaction", "completed", undefined],
+    ["keeps replies before a compaction that has not completed", "running", "a1"],
+  ] as const)("%s", (_, status, expectedID) => {
+    // Arrange
+    const messages: Array<Message> = [
+      buildFakeReply("a1"),
+      { id: "c1", type: "compaction", status, time: { created: 0 } },
     ];
-    expect(latestReply(messages)?.id).toBe("a1");
+
+    // Act
+    const reply = findLatestReply(messages);
+
+    // Assert
+    expect(reply?.id).toBe(expectedID);
   });
 
-  it("ignores replies when they are at or after the undo point", () => {
-    const messages = [reply("a1", 1, tokens()), user("u2", 3), reply("a2", 4, tokens())];
-    expect(latestReply(messages, "u2")?.id).toBe("a1");
+  it("ignores replies at or after the undo point", () => {
+    // Arrange
+    const messages = [buildFakeReply("a1"), buildFakeUserMessage("u2"), buildFakeReply("a2")];
+
+    // Act
+    const reply = findLatestReply(messages, "u2");
+
+    // Assert
+    expect(reply?.id).toBe("a1");
   });
 
   it("returns undefined when the undo point is not loaded", () => {
-    expect(latestReply([reply("a1", 1, tokens())], "missing")).toBeUndefined();
+    // Act
+    const reply = findLatestReply([buildFakeReply("a1")], "missing");
+
+    // Assert
+    expect(reply).toBeUndefined();
   });
 
   it("returns undefined when the session is empty", () => {
-    expect(latestReply([])).toBeUndefined();
+    // Act
+    const reply = findLatestReply([]);
+
+    // Assert
+    expect(reply).toBeUndefined();
   });
 });
 
-describe("cacheHitRate", () => {
+describe("getCacheHitRate", () => {
   it("divides cache reads by all cache tokens when caching was used", () => {
-    expect(cacheHitRate(reply("a", 0, tokens({ input: 2, read: 51_205, write: 4801 })))).toBeCloseTo(91.43, 2);
+    // Arrange
+    const reply = buildFakeReply("a", buildFakeTokens({ input: 2, read: 51_205, write: 4801 }));
+
+    // Act
+    const rate = getCacheHitRate(reply);
+
+    // Assert
+    expect(rate).toBeCloseTo(91.43, 2);
   });
 
-  it("returns null when there are no cache tokens", () => {
-    expect(cacheHitRate(reply("a", 0, tokens({ input: 10 })))).toBeNull();
+  it("returns undefined when there are no cache tokens", () => {
+    // Arrange
+    const reply = buildFakeReply("a", buildFakeTokens({ input: 10 }));
+
+    // Act
+    const rate = getCacheHitRate(reply);
+
+    // Assert
+    expect(rate).toBeUndefined();
   });
 });
 
-describe("contextUsage", () => {
-  const models: Model[] = [{ ...MODEL, limit: { context: 200_000 } }];
-
+describe("getContextUsage", () => {
   it("adds all token types and compares them with the model limit when it is known", () => {
-    const usage = contextUsage(
-      reply("a", 0, tokens({ input: 2, output: 85, reasoning: 52, read: 51_205, write: 4801 })),
-      models,
+    // Arrange
+    const reply = buildFakeReply(
+      "a",
+      buildFakeTokens({ input: 2, output: 85, reasoning: 52, read: 51_205, write: 4801 }),
     );
+
+    // Act
+    const usage = getContextUsage(reply, MODELS);
+
+    // Assert
     expect(usage?.tokens).toBe(56_145);
     expect(usage?.percent).toBeCloseTo(28.07, 2);
   });
 
   it("leaves out the percentage when the model is unknown", () => {
-    expect(contextUsage(reply("a", 0, tokens({ input: 100 })), [])).toEqual({ tokens: 100 });
+    // Arrange
+    const reply = buildFakeReply("a", buildFakeTokens({ input: 100 }));
+
+    // Act
+    const usage = getContextUsage(reply, []);
+
+    // Assert
+    expect(usage).toEqual({ tokens: 100 });
   });
 
   it("returns undefined when there are no tokens", () => {
-    expect(contextUsage(reply("a", 0, tokens()), models)).toBeUndefined();
+    // Act
+    const usage = getContextUsage(buildFakeReply("a"), MODELS);
+
+    // Assert
+    expect(usage).toBeUndefined();
   });
 });
