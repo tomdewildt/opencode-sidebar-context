@@ -4,7 +4,7 @@ import { For, Show } from "solid-js";
 import { findLatestReply, getCacheHitRate, getContextUsage } from "../metrics.ts";
 import { formatContextLines } from "./format.ts";
 
-export const OPENCODE_SIDEBAR_CONTEXT_PLUGIN_ID = "tomdewildt.sidebar.context";
+export const PLUGIN_ID = "tomdewildt.sidebar.context";
 
 export function registerSidebar(context: Plugin.Context): () => void {
   return context.ui.slot({
