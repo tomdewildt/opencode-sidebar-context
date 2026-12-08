@@ -27,7 +27,7 @@
   },
   "scripts": {
     "build": "bun run build.ts",
-    "lint": "oxlint --disable-nested-config .",
+    "lint": "oxlint .",
     "format": "oxfmt --check build.ts oxfmt.config.ts oxlint.config.ts src/ test/",
     "types": "tsc --noEmit",
     "test": "bun test"
